@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { embedTexts } from "@/lib/ai-client";
 import { chunkText, getServerVectorStore } from "@/lib/rag";
+import type { TextChunk } from "@/types";
 
 export const maxDuration = 60;
 
@@ -12,20 +13,26 @@ export async function POST(request: NextRequest) {
       docId?: string;
       docTitle?: string;
       text?: string;
+      chunks?: TextChunk[];
+      append?: boolean;
     };
 
     const docId = body.docId?.trim();
     const docTitle = body.docTitle?.trim() || "Untitled Note";
     const text = body.text?.trim() || "";
 
-    if (!docId || !text) {
+    let chunks: TextChunk[] = [];
+    if (Array.isArray(body.chunks) && body.chunks.length > 0) {
+      chunks = body.chunks;
+    } else if (docId && text) {
+      chunks = chunkText(text, docId, docTitle);
+    } else {
       return NextResponse.json(
-        { error: "Both docId and non-empty text are required for indexing." },
+        { error: "Provide either (docId and text) or pre-chunked chunks." },
         { status: 400 }
       );
     }
 
-    const chunks = chunkText(text, docId, docTitle);
     let hasEmbeddings = false;
 
     for (let i = 0; i < chunks.length; i += EMBED_BATCH_SIZE) {
@@ -40,10 +47,15 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    getServerVectorStore().set(docId, chunks);
+    const storeKey = docId || chunks[0]?.docId;
+    if (storeKey) {
+      const store = getServerVectorStore();
+      const existing = body.append ? store.get(storeKey) ?? [] : [];
+      store.set(storeKey, [...existing, ...chunks]);
+    }
 
     return NextResponse.json({
-      docId,
+      docId: storeKey,
       chunkCount: chunks.length,
       hasEmbeddings,
       chunks,

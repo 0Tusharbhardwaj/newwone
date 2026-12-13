@@ -15,6 +15,8 @@ import { CameraModal } from "@/components/CameraModal";
 import { DocumentPreviewPane } from "@/components/DocumentPreviewPane";
 import { NotesEditorPanel } from "@/components/NotesEditorPanel";
 import { RagChatPanel } from "@/components/RagChatPanel";
+import { parseDocumentInBrowser } from "@/lib/client-doc-parser";
+import { chunkText, retrieveRelevantChunks } from "@/lib/rag";
 import { clearWorkspace, loadWorkspace, saveWorkspace } from "@/lib/storage";
 import type {
   ChatMessage,
@@ -45,7 +47,8 @@ function countWords(text: string): number {
   return trimmed ? trimmed.split(/\s+/).length : 0;
 }
 
-const MAX_DOC_UPLOAD_BYTES = 4 * 1024 * 1024; // 4 MB (fits under Vercel 4.5 MB request limit)
+const MAX_DOC_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB (parsed locally in browser)
+const INDEX_CHUNK_BATCH_SIZE = 40;
 
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -157,28 +160,39 @@ export function NoteLensWorkspace() {
       setIsIndexing(true);
       setBannerError(null);
       try {
-        const res = await fetch("/api/rag/index", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ docId, docTitle, text: clean }),
-        });
+        const allChunks = chunkText(clean, docId, docTitle);
+        const embeddedChunks: TextChunk[] = [];
 
-        const data = (await res.json()) as {
-          chunks?: TextChunk[];
-          chunkCount?: number;
-          error?: string;
-        };
+        for (let i = 0; i < allChunks.length; i += INDEX_CHUNK_BATCH_SIZE) {
+          const batch = allChunks.slice(i, i + INDEX_CHUNK_BATCH_SIZE);
+          const res = await fetch("/api/rag/index", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              docId,
+              docTitle,
+              chunks: batch,
+              append: i > 0,
+            }),
+          });
 
-        if (!res.ok) {
-          throw new Error(data.error || "Failed to index note.");
+          const data = (await res.json()) as {
+            chunks?: TextChunk[];
+            error?: string;
+          };
+
+          if (!res.ok) {
+            throw new Error(data.error || "Failed to index note.");
+          }
+
+          embeddedChunks.push(...(data.chunks ?? batch));
         }
 
-        const newChunks = data.chunks ?? [];
-        setChunks((prev) => [...prev.filter((c) => c.docId !== docId), ...newChunks]);
+        setChunks((prev) => [...prev.filter((c) => c.docId !== docId), ...embeddedChunks]);
         setDocuments((prev) =>
           prev.map((d) =>
             d.id === docId
-              ? { ...d, indexed: true, chunkCount: newChunks.length }
+              ? { ...d, indexed: true, chunkCount: embeddedChunks.length }
               : d
           )
         );
@@ -290,33 +304,52 @@ export function NoteLensWorkspace() {
         for (const file of list) {
           if (file.size > MAX_DOC_UPLOAD_BYTES) {
             throw new Error(
-              `"${file.name}" is larger than 4 MB. Please keep uploaded documents under 4 MB.`
+              `"${file.name}" exceeds the 50 MB browser processing limit.`
             );
           }
-          const formData = new FormData();
-          formData.append("file", file);
 
-          const res = await fetch("/api/parse-document", {
-            method: "POST",
-            body: formData,
-          });
-
-          const data = (await res.json()) as {
+          let parsed: {
             title?: string;
             text?: string;
             pageCount?: number;
             wordCount?: number;
-            error?: string;
           };
 
-          if (!res.ok) {
-            throw new Error(data.error || `Failed to parse ${file.name}`);
+          try {
+            parsed = await parseDocumentInBrowser(file);
+          } catch (browserErr) {
+            if (file.size <= 4 * 1024 * 1024) {
+              const formData = new FormData();
+              formData.append("file", file);
+              const res = await fetch("/api/parse-document", {
+                method: "POST",
+                body: formData,
+              });
+              const data = (await res.json()) as {
+                title?: string;
+                text?: string;
+                pageCount?: number;
+                wordCount?: number;
+                error?: string;
+              };
+              if (!res.ok) {
+                throw new Error(data.error || `Failed to parse ${file.name}`);
+              }
+              parsed = data;
+            } else {
+              throw browserErr;
+            }
           }
 
           const now = Date.now();
           const docId = createId("doc");
-          const text = data.text ?? "";
-          const title = data.title || file.name;
+          const text = parsed.text ?? "";
+          if (!text.trim()) {
+            throw new Error(
+              `Could not extract readable text from "${file.name}".`
+            );
+          }
+          const title = parsed.title || file.name;
 
           const newDoc: DocumentItem = {
             id: docId,
@@ -326,20 +359,18 @@ export function NoteLensWorkspace() {
             createdAt: now,
             updatedAt: now,
             fileName: file.name,
-            pageCount: data.pageCount,
+            pageCount: parsed.pageCount,
             markdown: text,
             plainText: text,
             indexed: false,
             chunkCount: 0,
-            wordCount: data.wordCount ?? countWords(text),
+            wordCount: parsed.wordCount ?? countWords(text),
           };
 
           setDocuments((prev) => [newDoc, ...prev]);
           setActiveDocId(docId);
 
-          if (text.trim()) {
-            await indexDocumentText(docId, title, text);
-          }
+          await indexDocumentText(docId, title, text);
         }
       } catch (err) {
         setBannerError(
@@ -434,18 +465,56 @@ export function NoteLensWorkspace() {
     setBannerError(null);
 
     try {
-      const scopedDocIds =
-        scope === "active" && activeDoc ? [activeDoc.id] : undefined;
+      const scopedChunks =
+        scope === "active" && activeDoc
+          ? chunks.filter((c) => c.docId === activeDoc.id)
+          : chunks;
+
+      if (scopedChunks.length === 0) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: createId("msg"),
+            role: "assistant",
+            content:
+              "No indexed notes or documents were found for this scope. Index a note or document first.",
+            createdAt: Date.now(),
+          },
+        ]);
+        return;
+      }
+
+      const hasVectors = scopedChunks.some(
+        (c) => Array.isArray(c.embedding) && c.embedding.length > 0
+      );
+
+      let queryEmbedding: number[] | null = null;
+      if (hasVectors) {
+        const embedRes = await fetch("/api/rag/embed", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: query }),
+        });
+        if (embedRes.ok) {
+          const embedData = (await embedRes.json()) as { embedding?: number[] | null };
+          queryEmbedding = embedData.embedding ?? null;
+        }
+      }
+
+      const localCitations = retrieveRelevantChunks(
+        query,
+        scopedChunks,
+        queryEmbedding,
+        5
+      );
 
       const res = await fetch("/api/rag/query", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           query,
-          docIds: scopedDocIds,
-          chunks,
+          citations: localCitations,
           history: nextHistory,
-          topK: 5,
         }),
       });
 

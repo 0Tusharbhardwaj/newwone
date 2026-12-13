@@ -109,4 +109,4 @@ src/
 3. Deploy—no external vector database or local build step is required.
 4. Once deployed on HTTPS, you can also install it from your browser ("Add to Home Screen" / "Install App") via the built-in Web App Manifest (`src/app/manifest.ts`), and use live Camera capture + Voice input directly.
 
-> **Vercel Payload Note:** API routes enforce a **4 MB** upload cap (with automatic client-side image compression for camera captures and photos) and `maxDuration = 60` so requests stay within Vercel's 4.5 MB serverless payload limit.
+> **Large File Support on Vercel:** PDF, TXT, and MD files (up to **50 MB**) are parsed directly in the browser using `unpdf` (with per-page JPEG OCR fallback for scanned PDFs), and embeddings/queries are batched cleanly so requests stay well below Vercel's 4.5 MB serverless payload limit. Images and camera captures are also automatically compressed client-side before `/api/ocr`.
