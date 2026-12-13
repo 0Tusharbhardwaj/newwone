@@ -165,9 +165,14 @@ export function retrieveRelevantChunks(
 
   scored.sort((a, b) => b.score - a.score);
 
-  // Filter out completely unrelated chunks when there are multiple chunks,
-  // unless everything scores low (in which case return top few so LLM can verify absence).
-  const top = scored.slice(0, topK);
+  const topScore = scored[0]?.score ?? 0;
+  const relevant = scored.filter((item, idx) => {
+    if (idx === 0) return true;
+    if (item.matchedTerms.length > 0) return true;
+    return item.score >= Math.max(0.32, topScore * 0.6);
+  });
+
+  const top = relevant.slice(0, topK);
 
   return top.map((item, idx) => ({
     index: idx + 1,

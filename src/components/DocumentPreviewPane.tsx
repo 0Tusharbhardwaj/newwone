@@ -383,7 +383,7 @@ export function DocumentPreviewPane({
             </div>
 
             {/* Image viewport */}
-            <div className="flex flex-1 items-center justify-center overflow-auto bg-slate-100/70 p-4">
+            <div className="flex flex-1 overflow-auto bg-slate-100/70 p-4">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={activeDoc.imageDataUrl}
@@ -392,7 +392,7 @@ export function DocumentPreviewPane({
                   transform: `scale(${zoom}) rotate(${rotation}deg)`,
                   transformOrigin: "center center",
                 }}
-                className="max-h-full max-w-full rounded-lg border border-slate-200 bg-white object-contain shadow-sm transition-transform duration-150"
+                className="m-auto max-h-full max-w-full rounded-lg border border-slate-200 bg-white object-contain shadow-sm transition-transform duration-150"
               />
             </div>
 

@@ -335,10 +335,10 @@ export function RagChatPanel({
             }}
             placeholder={
               indexedDocs.length > 0
-                ? "Ask anything grounded in your notes..."
-                : "Index a note or document first to ask questions..."
+                ? "Ask about your notes..."
+                : "Index a note first to ask questions..."
             }
-            className="max-h-28 min-h-[40px] flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-400 focus:bg-white focus:outline-none"
+            className="max-h-28 min-h-[42px] flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-400 focus:bg-white focus:outline-none"
           />
 
           <button
