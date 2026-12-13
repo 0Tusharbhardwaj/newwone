@@ -27,13 +27,13 @@ A clean, general-purpose AI study and productivity web app built with **Next.js 
 
 ### 1. OCR Pipeline (`/api/ocr`)
 1. The user uploads or captures an image of handwritten notes or a whiteboard.
-2. `/api/ocr` sends the image to **Gemini 2.5 Flash** (`gemini-2.5-flash`) with structured JSON output (`responseMimeType: "application/json"`).
+2. `/api/ocr` sends the image to Gemini (`gemini-3.5-flash-lite`, with automatic model fallback) with structured JSON output (`responseMimeType: "application/json"`).
 3. The model returns `{ titleSuggestion, markdown, plainText }`, preserving headings, checklists, tables, and concise diagram summaries without inventing content.
 4. Extracted text is immediately displayed in the right-hand editor and automatically indexed for RAG.
 
 ### 2. Document Parsing & RAG Pipeline (`/api/parse-document`, `/api/rag/index`, `/api/rag/query`)
 1. **Parsing**: Uploaded `.pdf` files are parsed server-side with `unpdf` (serverless PDF.js build). If a PDF is image-only/scanned and yields minimal text, NoteLens AI falls back to Gemini Vision PDF OCR automatically. `.txt` and `.md` files are read directly as UTF-8.
-2. **Chunking & Embeddings**: `chunkText()` in `src/lib/rag.ts` splits text along paragraph/sentence boundaries (~750 chars with 120-char overlap and exact character offsets). `/api/rag/index` generates vector embeddings with Gemini (`text-embedding-004` / `gemini-embedding-001`) and stores chunks in the server vector store while returning them to the client (`IndexedDB`).
+2. **Chunking & Embeddings**: `chunkText()` in `src/lib/rag.ts` splits text along paragraph/sentence boundaries (~750 chars with 120-char overlap and exact character offsets). `/api/rag/index` generates vector embeddings with Gemini (`gemini-embedding-2` with automatic fallback to `gemini-embedding-001`) and stores chunks in the server vector store while returning them to the client (`IndexedDB`).
 3. **Hybrid Retrieval & Grounded Generation**: `/api/rag/query` embeds the user query and scores candidate chunks using hybrid similarity (`0.72 * cosineSimilarity + 0.28 * lexicalOverlapScore`, with automatic lexical fallback if embeddings are unavailable). Top-K snippets are passed to the LLM with strict citation instructions, returning grounded answers and highlighted source snippets.
 
 ### 3. Voice Pipeline (`src/hooks/useVoiceInput.ts` & `/api/transcribe`)

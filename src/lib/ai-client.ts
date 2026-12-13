@@ -1,14 +1,127 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, type GenerateContentParameters } from "@google/genai";
 import type { ChatMessage, CitationSnippet, OcrResult } from "@/types";
 
-const DEFAULT_VISION_MODEL = process.env.GEMINI_VISION_MODEL || "gemini-2.5-flash";
-const DEFAULT_CHAT_MODEL = process.env.GEMINI_CHAT_MODEL || "gemini-2.5-flash";
-const DEFAULT_EMBEDDING_MODEL = process.env.GEMINI_EMBEDDING_MODEL || "text-embedding-004";
+const DEFAULT_VISION_MODEL = process.env.GEMINI_VISION_MODEL || "gemini-3.5-flash-lite";
+const DEFAULT_CHAT_MODEL = process.env.GEMINI_CHAT_MODEL || "gemini-3.5-flash-lite";
+const DEFAULT_EMBEDDING_MODEL = process.env.GEMINI_EMBEDDING_MODEL || "gemini-embedding-2";
+
+const FALLBACK_FLASH_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.8-flash",
+  "gemini-4-hydrogen",
+];
+
+const FALLBACK_EMBEDDING_MODELS = [
+  "gemini-embedding-2",
+  "gemini-embedding-001",
+  "text-embedding-004",
+];
 
 const OPENROUTER_VISION_MODEL =
   process.env.OPENROUTER_VISION_MODEL || "google/gemini-2.5-flash";
 const OPENROUTER_CHAT_MODEL =
   process.env.OPENROUTER_CHAT_MODEL || "google/gemini-2.5-flash";
+
+const globalModelCache = globalThis as unknown as {
+  __notelensWorkingGenModel?: string;
+  __notelensWorkingEmbedModel?: string;
+};
+
+function isModelUnavailableError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err);
+  return (
+    message.includes("404") ||
+    /not found/i.test(message) ||
+    /no longer available/i.test(message) ||
+    /deprecated/i.test(message) ||
+    /not supported for generateContent/i.test(message)
+  );
+}
+
+async function discoverFallbackGeminiModel(ai: GoogleGenAI): Promise<string[]> {
+  try {
+    const pager = await ai.models.list();
+    const discovered: string[] = [];
+    for await (const model of pager) {
+      const name = (model.name || "").replace(/^models\//, "");
+      const actions = model.supportedActions || [];
+      if (
+        name.startsWith("gemini") &&
+        (actions.length === 0 || actions.includes("generateContent")) &&
+        !/embedding|tts|imagen|veo|robotics|computer-use/i.test(name)
+      ) {
+        discovered.push(name);
+      }
+      if (discovered.length >= 20) break;
+    }
+    // Prefer flash / lite models first for speed
+    discovered.sort((a, b) => {
+      const aFlash = /flash|hydrogen/i.test(a) ? 0 : 1;
+      const bFlash = /flash|hydrogen/i.test(b) ? 0 : 1;
+      return aFlash - bFlash;
+    });
+    return discovered;
+  } catch {
+    return [];
+  }
+}
+
+async function generateWithGeminiFallback(
+  ai: GoogleGenAI,
+  preferredModel: string,
+  params: Omit<GenerateContentParameters, "model">
+) {
+  const candidates = Array.from(
+    new Set(
+      [
+        globalModelCache.__notelensWorkingGenModel,
+        preferredModel,
+        ...FALLBACK_FLASH_MODELS,
+      ].filter((m): m is string => Boolean(m))
+    )
+  );
+
+  let lastError: unknown = null;
+
+  for (const model of candidates) {
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        ...params,
+      });
+      globalModelCache.__notelensWorkingGenModel = model;
+      return response;
+    } catch (err) {
+      lastError = err;
+      if (!isModelUnavailableError(err)) {
+        throw err;
+      }
+    }
+  }
+
+  // Final dynamic discovery via ai.models.list() if all hardcoded candidates 404
+  const discovered = await discoverFallbackGeminiModel(ai);
+  for (const model of discovered) {
+    if (candidates.includes(model)) continue;
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        ...params,
+      });
+      globalModelCache.__notelensWorkingGenModel = model;
+      return response;
+    } catch (err) {
+      lastError = err;
+      if (!isModelUnavailableError(err)) {
+        throw err;
+      }
+    }
+  }
+
+  throw lastError instanceof Error
+    ? lastError
+    : new Error("No available Gemini generation model found for this API key.");
+}
 
 export function getAiProviderStatus() {
   const hasGemini = Boolean(process.env.GEMINI_API_KEY?.trim());
@@ -129,8 +242,7 @@ export async function extractHandwritingFromImage(params: {
   const ai = getGeminiClient();
 
   if (ai) {
-    const response = await ai.models.generateContent({
-      model: DEFAULT_VISION_MODEL,
+    const response = await generateWithGeminiFallback(ai, DEFAULT_VISION_MODEL, {
       contents: [
         {
           role: "user",
@@ -195,8 +307,7 @@ export async function extractTextFromScannedPdf(params: {
     );
   }
 
-  const response = await ai.models.generateContent({
-    model: DEFAULT_VISION_MODEL,
+  const response = await generateWithGeminiFallback(ai, DEFAULT_VISION_MODEL, {
     contents: [
       {
         role: "user",
@@ -232,8 +343,7 @@ export async function transcribeAudioNote(params: {
     );
   }
 
-  const response = await ai.models.generateContent({
-    model: DEFAULT_CHAT_MODEL,
+  const response = await generateWithGeminiFallback(ai, DEFAULT_CHAT_MODEL, {
     contents: [
       {
         role: "user",
@@ -265,7 +375,13 @@ export async function embedTexts(texts: string[]): Promise<Array<number[] | null
   }
 
   const candidateModels = Array.from(
-    new Set([DEFAULT_EMBEDDING_MODEL, "gemini-embedding-001"])
+    new Set(
+      [
+        globalModelCache.__notelensWorkingEmbedModel,
+        DEFAULT_EMBEDDING_MODEL,
+        ...FALLBACK_EMBEDDING_MODELS,
+      ].filter((m): m is string => Boolean(m))
+    )
   );
 
   for (const model of candidateModels) {
@@ -273,9 +389,13 @@ export async function embedTexts(texts: string[]): Promise<Array<number[] | null
       const response = await ai.models.embedContent({
         model,
         contents: texts,
+        config: {
+          outputDimensionality: 768,
+        },
       });
 
       if (response.embeddings && response.embeddings.length === texts.length) {
+        globalModelCache.__notelensWorkingEmbedModel = model;
         return response.embeddings.map((item) => item.values ?? null);
       }
     } catch {
@@ -324,8 +444,7 @@ Rules:
 
   const ai = getGeminiClient();
   if (ai) {
-    const response = await ai.models.generateContent({
-      model: DEFAULT_CHAT_MODEL,
+    const response = await generateWithGeminiFallback(ai, DEFAULT_CHAT_MODEL, {
       contents: userPrompt,
       config: {
         systemInstruction,
