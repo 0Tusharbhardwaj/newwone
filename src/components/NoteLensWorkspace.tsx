@@ -521,7 +521,7 @@ export function NoteLensWorkspace() {
   }
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-slate-100/70">
+    <div className="flex min-h-dvh flex-col bg-slate-100/70 lg:h-dvh lg:overflow-hidden">
       {/* Top Application Header */}
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-2.5 shadow-2xs">
         <div className="flex items-center gap-2.5">
