@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { parseUploadedDocument } from "@/lib/pdf";
 
-const MAX_DOC_BYTES = 15 * 1024 * 1024; // 15 MB
+export const maxDuration = 60;
+
+// Keep safely below Vercel's 4.5 MB serverless request payload limit
+const MAX_DOC_BYTES = 4 * 1024 * 1024;
 
 export async function POST(request: NextRequest) {
   try {
@@ -14,7 +17,7 @@ export async function POST(request: NextRequest) {
 
     if (file.size > MAX_DOC_BYTES) {
       return NextResponse.json(
-        { error: "Document exceeds the 15 MB size limit." },
+        { error: "Document exceeds the 4 MB upload limit (Vercel serverless limit is 4.5 MB)." },
         { status: 400 }
       );
     }

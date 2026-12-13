@@ -45,12 +45,47 @@ function countWords(text: string): number {
   return trimmed ? trimmed.split(/\s+/).length : 0;
 }
 
+const MAX_DOC_UPLOAD_BYTES = 4 * 1024 * 1024; // 4 MB (fits under Vercel 4.5 MB request limit)
+
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
     reader.onerror = () => reject(new Error("Failed to read file."));
     reader.readAsDataURL(file);
+  });
+}
+
+function compressImageDataUrl(
+  dataUrl: string,
+  maxDimension = 2000,
+  maxChars = 3_200_000
+): Promise<string> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, maxDimension / Math.max(img.width, img.height));
+      const targetWidth = Math.max(1, Math.round(img.width * scale));
+      const targetHeight = Math.max(1, Math.round(img.height * scale));
+
+      const canvas = document.createElement("canvas");
+      canvas.width = targetWidth;
+      canvas.height = targetHeight;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        resolve(dataUrl);
+        return;
+      }
+
+      ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+      let compressed = canvas.toDataURL("image/jpeg", 0.85);
+      if (compressed.length > maxChars) {
+        compressed = canvas.toDataURL("image/jpeg", 0.72);
+      }
+      resolve(compressed.length < dataUrl.length ? compressed : dataUrl);
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
   });
 }
 
@@ -162,10 +197,11 @@ export function NoteLensWorkspace() {
       setBannerError(null);
 
       try {
+        const preparedDataUrl = await compressImageDataUrl(imageDataUrl);
         const res = await fetch("/api/ocr", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ imageDataUrl }),
+          body: JSON.stringify({ imageDataUrl: preparedDataUrl }),
         });
 
         const data = (await res.json()) as OcrResult & { error?: string };
@@ -203,7 +239,7 @@ export function NoteLensWorkspace() {
             mimeType: "image/jpeg",
             createdAt: now,
             updatedAt: now,
-            imageDataUrl,
+            imageDataUrl: preparedDataUrl,
             fileName: fileName || "camera-capture.jpg",
             markdown,
             plainText,
@@ -252,6 +288,11 @@ export function NoteLensWorkspace() {
 
       try {
         for (const file of list) {
+          if (file.size > MAX_DOC_UPLOAD_BYTES) {
+            throw new Error(
+              `"${file.name}" is larger than 4 MB. Please keep uploaded documents under 4 MB.`
+            );
+          }
           const formData = new FormData();
           formData.append("file", file);
 

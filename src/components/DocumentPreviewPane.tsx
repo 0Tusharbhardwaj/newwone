@@ -301,7 +301,7 @@ export function DocumentPreviewPane({
             </h2>
             <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-slate-500">
               Drop a photo of handwritten notes or whiteboards to extract structured Markdown,
-              or upload PDF and text files to query them with grounded AI RAG.
+              or upload PDF, TXT, and MD files (up to 4 MB) to query with grounded AI RAG.
             </p>
 
             <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">

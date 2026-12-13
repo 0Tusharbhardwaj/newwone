@@ -3,6 +3,8 @@ import { embedTexts, generateGroundedRagAnswer } from "@/lib/ai-client";
 import { getServerVectorStore, retrieveRelevantChunks } from "@/lib/rag";
 import type { ChatMessage, TextChunk } from "@/types";
 
+export const maxDuration = 60;
+
 export async function POST(request: NextRequest) {
   try {
     const body = (await request.json()) as {

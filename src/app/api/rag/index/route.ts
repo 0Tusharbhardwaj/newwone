@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { embedTexts } from "@/lib/ai-client";
 import { chunkText, getServerVectorStore } from "@/lib/rag";
 
+export const maxDuration = 60;
+
 const EMBED_BATCH_SIZE = 20;
 
 export async function POST(request: NextRequest) {

@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { transcribeAudioNote } from "@/lib/ai-client";
 
-const MAX_AUDIO_BYTES = 15 * 1024 * 1024; // 15 MB
+export const maxDuration = 60;
+
+// Keep safely below Vercel's 4.5 MB serverless request payload limit
+const MAX_AUDIO_BYTES = 4 * 1024 * 1024;
 
 export async function POST(request: NextRequest) {
   try {
@@ -14,7 +17,7 @@ export async function POST(request: NextRequest) {
 
     if (audio.size > MAX_AUDIO_BYTES) {
       return NextResponse.json(
-        { error: "Audio recording exceeds the 15 MB limit." },
+        { error: "Audio recording exceeds the 4 MB upload limit." },
         { status: 400 }
       );
     }

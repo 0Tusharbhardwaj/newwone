@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { extractHandwritingFromImage } from "@/lib/ai-client";
 
-const MAX_IMAGE_BYTES = 15 * 1024 * 1024; // 15 MB
+export const maxDuration = 60;
+
+// Keep safely below Vercel's 4.5 MB serverless request payload limit
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 
 function parseDataUrl(dataUrl: string): { base64Data: string; mimeType: string } | null {
   const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
@@ -26,7 +29,7 @@ export async function POST(request: NextRequest) {
       }
       if (file.size > MAX_IMAGE_BYTES) {
         return NextResponse.json(
-          { error: "Image exceeds the 15 MB size limit." },
+          { error: "Image exceeds the 4 MB upload limit." },
           { status: 400 }
         );
       }
